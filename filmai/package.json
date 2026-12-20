@@ -1,0 +1,13 @@
+{
+  "name": "filmai",
+  "version": "1.0.0",
+  "description": "Zdjęcie + opis → wideo AI przez OpenRouter (domyślnie Happy Wan).",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": { "express": "^4.22.3" }
+}

@@ -1,0 +1,3 @@
+{ "name": "FilmAI", "short_name": "FilmAI", "start_url": "/", "display": "standalone",
+  "background_color": "#f6f1ea", "theme_color": "#f26b2a",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

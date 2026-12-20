@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FilmAI</title>
+<meta name="theme-color" content="#f6f1ea">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <img src="icon.svg" alt="" width="36" height="36">
+    <h1>FilmAI</h1>
+    <span class="tag" id="modelTag">Happy Wan</span>
+  </header>
+
+  <p class="warn" id="noKey" hidden>Serwer nie ma klucza <code>OPENROUTER_API_KEY</code> – generowanie nie zadziała.</p>
+
+  <form id="form" class="card">
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden>
+      <img id="preview" alt="" hidden>
+      <span id="dropText">📷 Dodaj zdjęcie<br><small>kliknij albo upuść (PNG, JPG, WebP do 10 MB)</small></span>
+    </label>
+
+    <textarea id="prompt" rows="2" maxlength="2000" placeholder="Opisz ruch, np. „Powolny przelot dronem, złota godzina”" required></textarea>
+
+    <div class="row">
+      <label>Model <select id="model"></select></label>
+      <label>Długość <select id="duration"></select></label>
+      <label>Format <select id="aspect"></select></label>
+    </div>
+
+    <button id="go" type="submit">▶ Generuj</button>
+    <p class="err" id="err" role="alert"></p>
+  </form>
+
+  <section class="card" id="current" hidden>
+    <div class="status" id="status"></div>
+    <video id="player" controls playsinline loop hidden></video>
+    <a id="download" class="btn2" download hidden>⬇ Pobierz MP4</a>
+  </section>
+
+  <h2>Twoje filmy</h2>
+  <ul id="history" class="history"></ul>
+</main>
+<script src="app.js" type="module"></script>
+</body>
+</html>
