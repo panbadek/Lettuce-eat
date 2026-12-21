@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Anty-Pisk</title>
+<style>
+  body{margin:0;font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;display:flex;flex-direction:column;align-items:center;padding:20px;gap:14px}
+  h1{margin:0;font-size:1.6rem}
+  button{font-size:1.3rem;padding:16px 32px;border:0;border-radius:14px;background:#2ea043;color:#fff;width:100%;max-width:420px}
+  button.on{background:#da3633}
+  .card{background:#161b22;border-radius:12px;padding:14px;width:100%;max-width:420px;box-sizing:border-box}
+  .big{font-size:2rem;font-weight:700}
+  canvas{width:100%;height:140px;background:#010409;border-radius:8px}
+  label{display:block;margin-top:8px;font-size:.9rem}
+  input[type=range]{width:100%}
+  small{color:#8b949e}
+</style>
+</head>
+<body>
+<h1>🔇 Anty-Pisk</h1>
+<button id="go">START</button>
+<div class="card">
+  <div>Wykryty pisk: <span class="big" id="freq">—</span></div>
+  <div>Poziom pisku: <b id="lvl">—</b> dB &nbsp; Redukcja: <b id="red">—</b> dB</div>
+  <div><small id="state">Wyłączone</small></div>
+</div>
+<canvas id="cv" width="800" height="280"></canvas>
+<div class="card">
+  <label>Czułość wykrywania (dB ponad tło): <b id="thv">18</b>
+    <input type="range" id="th" min="8" max="40" value="18"></label>
+  <label>Maks. głośność antydźwięku: <b id="mxv">60</b>%
+    <input type="range" id="mx" min="5" max="100" value="60"></label>
+  <label><input type="checkbox" id="auto" checked> Automatyczne dostrajanie fazy</label>
+</div>
+<div class="card"><small>
+Jak to działa: mikrofon szuka stałego tonu (pisku), głośnik gra ten sam ton w przeciwfazie,
+a algorytm co chwilę koryguje fazę i głośność tak, żeby mikrofon słyszał go jak najciszej.<br><br>
+Ważne: wygaszanie przez interferencję działa tylko w małej strefie (kilka cm) przy telefonie —
+najlepiej trzymaj telefon przy uchu albo między uchem a źródłem pisku. Najlepiej działa na stałe,
+pojedyncze tony (pisk elektroniki, sprzężenie, cewki). Na zmienne hałasy (rozmowy, ruch) nie zadziała.
+Użyj słuchawek przewodowych z mikrofonem przy uchu dla najlepszego efektu.
+</small></div>
+
+<script>
+let ctx, analyser, oscS, oscC, gS, gC, master, timer, stream;
+let a = 0, b = 0, step = 0.05, curF = 0, bestMag = Infinity, baseMag = null;
+const $ = id => document.getElementById(id);
+const FFT = 16384;
+let spec;
+
+$('th').oninput = e => $('thv').textContent = e.target.value;
+$('mx').oninput = e => $('mxv').textContent = e.target.value;
+$('go').onclick = () => ctx ? stop() : start();
+
+async function start() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio:{
+      echoCancellation:false, noiseSuppression:false, autoGainControl:false}});
+  } catch(e) { alert('Brak dostępu do mikrofonu: ' + e.message); return; }
+  ctx = new (window.AudioContext || window.webkitAudioContext)({latencyHint:'interactive'});
+  const mic = ctx.createMediaStreamSource(stream);
+  analyser = ctx.createAnalyser();
+  analyser.fftSize = FFT; analyser.smoothingTimeConstant = 0.3;
+  mic.connect(analyser);
+  spec = new Float32Array(analyser.frequencyBinCount);
+
+  // antydźwięk = a·sin + b·cos  → dowolna amplituda i faza
+  oscS = ctx.createOscillator(); oscC = ctx.createOscillator();
+  const wave = ctx.createPeriodicWave(new Float32Array([0,1]), new Float32Array([0,0])); // cos
+  oscC.setPeriodicWave(wave);
+  gS = ctx.createGain(); gC = ctx.createGain(); master = ctx.createGain();
+  gS.gain.value = gC.gain.value = 0;
+  oscS.connect(gS).connect(master); oscC.connect(gC).connect(master);
+  master.connect(ctx.destination);
+  oscS.start(); oscC.start();
+
+  $('go').textContent = 'STOP'; $('go').classList.add('on');
+  $('state').textContent = 'Nasłuchuję…';
+  timer = setInterval(loop, 60);
+}
+
+function stop() {
+  clearInterval(timer);
+  stream.getTracks().forEach(t => t.stop());
+  ctx.close(); ctx = null;
+  a = b = 0; curF = 0; baseMag = null;
+  $('go').textContent = 'START'; $('go').classList.remove('on');
+  $('state').textContent = 'Wyłączone'; $('freq').textContent = '—';
+}
+
+function findPeak() {
+  analyser.getFloatFrequencyData(spec);
+  const binHz = ctx.sampleRate / FFT;
+  const lo = Math.floor(300 / binHz), hi = Math.min(spec.length - 2, Math.floor(18000 / binHz));
+  const sorted = Array.from(spec.slice(lo, hi)).sort((x,y)=>x-y);
+  const floor = sorted[Math.floor(sorted.length / 2)];
+  let best = lo;
+  for (let i = lo; i < hi; i++) if (spec[i] > spec[best]) best = i;
+  // interpolacja paraboliczna – dokładniejsza częstotliwość
+  const y0 = spec[best-1], y1 = spec[best], y2 = spec[best+1];
+  const d = 0.5 * (y0 - y2) / (y0 - 2*y1 + y2 || 1);
+  return {f:(best + d) * binHz, db:y1, prom:y1 - floor, bin:best};
+}
+
+function magAt(f) {
+  const binHz = ctx.sampleRate / FFT, i = Math.round(f / binHz);
+  return Math.max(spec[i-1], spec[i], spec[i+1]);
+}
+
+function setAnti() {
+  const max = $('mx').value / 100;
+  const r = Math.hypot(a, b);
+  if (r > max) { a *= max / r; b *= max / r; }
+  const t = ctx.currentTime;
+  gS.gain.setTargetAtTime(a, t, 0.02); gC.gain.setTargetAtTime(b, t, 0.02);
+}
+
+let probe = 0, trial = null;
+function loop() {
+  const p = findPeak();
+  draw();
+  const th = +$('th').value;
+
+  if (curF === 0) {
+    if (p.prom > th) {               // nowy pisk
+      curF = p.f; a = b = 0; step = 0.08; baseMag = p.db; bestMag = p.db;
+      oscS.frequency.setValueAtTime(curF, ctx.currentTime);
+      oscC.frequency.setValueAtTime(curF, ctx.currentTime);
+      $('freq').textContent = Math.round(curF) + ' Hz';
+      $('state').textContent = 'Pisk wykryty – wygaszam…';
+    }
+    return;
+  }
+
+  // śledzenie dryfu częstotliwości
+  if (p.prom > th && Math.abs(p.f - curF) < 40) {
+    curF = curF * 0.8 + p.f * 0.2;
+    oscS.frequency.setTargetAtTime(curF, ctx.currentTime, 0.05);
+    oscC.frequency.setTargetAtTime(curF, ctx.currentTime, 0.05);
+  }
+
+  const m = magAt(curF);
+  $('lvl').textContent = m.toFixed(1);
+  $('red').textContent = Math.max(0, baseMag - m).toFixed(1);
+
+  // pisk zniknął (inna częstotliwość dominuje lub nic nie ma, a nasz ton wyciszony)
+  if (a === 0 && b === 0 && p.prom < th * 0.6) { curF = 0; $('state').textContent = 'Nasłuchuję…'; return; }
+  if (p.prom > th && Math.abs(p.f - curF) > 200 && p.db > m + 6) { a = b = 0; setAnti(); curF = 0; return; }
+
+  if (!$('auto').checked) return;
+
+  // Dostrajanie: losowa perturbacja (a,b), zostaw jeśli ciszej (wygaszanie przy mikrofonie)
+  if (trial) {
+    if (m < bestMag - 0.3) { bestMag = m; step = Math.min(step * 1.2, 0.2); }
+    else { a = trial.a; b = trial.b; step = Math.max(step * 0.85, 0.004); bestMag = bestMag * 0.97 + m * 0.03; }
+    trial = null; setAnti(); return;
+  }
+  trial = {a, b};
+  const ang = Math.random() * Math.PI * 2;
+  a += Math.cos(ang) * step; b += Math.sin(ang) * step;
+  setAnti();
+}
+
+function draw() {
+  const cv = $('cv'), g = cv.getContext('2d');
+  g.fillStyle = '#010409'; g.fillRect(0,0,cv.width,cv.height);
+  const binHz = ctx.sampleRate / FFT, maxBin = Math.floor(18000 / binHz);
+  g.strokeStyle = '#58a6ff'; g.beginPath();
+  for (let x = 0; x < cv.width; x++) {
+    const i = Math.floor(Math.pow(x / cv.width, 2) * maxBin) + 1;
+    const y = cv.height - (spec[i] + 120) * cv.height / 110;
+    x ? g.lineTo(x, y) : g.moveTo(x, y);
+  }
+  g.stroke();
+  if (curF) {
+    const x = Math.sqrt(curF / binHz / maxBin) * cv.width;
+    g.strokeStyle = '#da3633'; g.beginPath(); g.moveTo(x,0); g.lineTo(x,cv.height); g.stroke();
+  }
+}
+</script>
+</body>
+</html>
